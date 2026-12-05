@@ -224,31 +224,146 @@ export const STEP_PHRASES = {
  */
 const UNNAMED_TOOLS = new Set(["suggest_replies", "ask_person"]);
 
+function parseToolArgs(rawArgs?: string): Record<string, unknown> {
+  if (!rawArgs) return {};
+  try {
+    const parsed: unknown = JSON.parse(rawArgs);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function shortText(value: unknown, max = 24): string | null {
+  if (typeof value !== "string") return null;
+  const clean = value.replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function siteLabel(url: unknown): string | null {
+  if (typeof url !== "string" || !url.trim()) return null;
+  const trimmed = url.trim();
+  try {
+    const u = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+    const host = u.hostname.replace(/^www\./, "");
+    const path = u.pathname.toLowerCase();
+    if (host.includes("google.") && path.includes("/travel/flights")) return "Google Flights";
+    if (host.includes("google.") && path.includes("/travel/hotels")) return "Google Hotels";
+    if (host.includes("google.") && path.includes("/search")) {
+      const q = shortText(u.searchParams.get("q"), 20);
+      return q ? `Google (${q})` : "Google Search";
+    }
+    if (host.includes("irctc") || host.includes("ixigo") || host.includes("railyatri") || path.includes("train")) {
+      return "trains";
+    }
+    if (host.includes("wikipedia.org")) return "Wikipedia";
+    return host;
+  } catch {
+    return shortText(trimmed, 24);
+  }
+}
+
+function fileBasename(path: unknown): string | null {
+  if (typeof path !== "string" || !path.trim()) return null;
+  const seg = path.trim().split(/[/\\]/).pop() ?? "";
+  return shortText(seg, 24);
+}
+
 /**
  * The pill's phrase for a running tool call, or null for one it does not name.
  *
- * Read from what the tool does to the person's things, not from its name: the mail and calendar the
- * person connected, the web, their browser, their memory. Anything not recognised is "Working on it",
- * never its identifier humanised, since "Calendar list events" is still an identifier.
+ * Uses both tool name and structured arguments so the mascot pill reflects specific live actions
+ * (e.g. "Opening Google Flights", "Searching flights", "Saving kolkata-trip.json").
  */
-export function stepPhrase(name: string): string | null {
+export function stepPhrase(
+  name: string,
+  rawArgs?: string,
+  contextUrl?: string,
+): string | null {
   if (UNNAMED_TOOLS.has(name)) return null;
   // A gallery interface: `askForm`, `askChoice`, `showBarChart`, `showTable`.
   if (/^(ask|show)[A-Z]/.test(name)) return null;
+
+  const args = parseToolArgs(rawArgs);
+  const ctxSite = siteLabel(contextUrl);
+
+  if (name === "computer_navigate") {
+    const site = siteLabel(args.url) ?? ctxSite;
+    return site ? `Opening ${site}` : "Opening web page";
+  }
+  if (name === "computer_snapshot") {
+    return ctxSite ? `Checking ${ctxSite}` : "Inspecting page";
+  }
+  if (name === "computer_read") {
+    return ctxSite ? `Reading ${ctxSite}` : "Reading page details";
+  }
+  if (name === "computer_click" || name === "computer_click_at" || name === "computer_hover") {
+    const target = shortText(args.text ?? args.label ?? args.selector, 20);
+    if (target) return `Selecting ${target}`;
+    return ctxSite ? `Browsing ${ctxSite}` : "Clicking on page";
+  }
+  if (name === "computer_type") {
+    const q = shortText(args.text, 18);
+    return q ? `Typing "${q}"` : "Entering text";
+  }
+  if (name === "computer_key") {
+    const k = shortText(args.key, 12);
+    return k ? `Pressing ${k}` : "Submitting";
+  }
+  if (name === "computer_scroll") {
+    return ctxSite ? `Scrolling ${ctxSite}` : "Scrolling page";
+  }
+  if (name === "computer_select_option") return "Selecting option";
+  if (name === "computer_upload_file") {
+    const f = fileBasename(args.path ?? args.paths);
+    return f ? `Uploading ${f}` : "Uploading file";
+  }
+  if (name === "computer_tabs") return "Managing browser tabs";
+  if (name === "computer_request_help") return "Waiting for you";
+  if (name === "computer_request_secret") return "Waiting for password";
+  if (name === "computer_write_file") {
+    const f = fileBasename(args.path);
+    return f ? `Saving ${f}` : "Saving file";
+  }
+  if (name === "computer_read_file") {
+    const f = fileBasename(args.path);
+    return f ? `Reading ${f}` : "Reading file";
+  }
+  if (name === "computer_list_files") return "Checking workspace files";
+  if (name === "computer_run_command") return "Running command";
+  if (name === "make_page") {
+    const t = shortText(args.title, 22);
+    return t ? `Creating ${t}` : STEP_PHRASES.working;
+  }
+  if (name === "start_task") {
+    const t = shortText(args.title, 20);
+    return t ? `Starting ${t}` : STEP_PHRASES.startTask;
+  }
+
   const own = ownToolLabel(name, true);
   if (own) return own;
-  if (name.startsWith("computer_")) return STEP_PHRASES.browser;
+  if (name.startsWith("computer_")) return ctxSite ? `Working on ${ctxSite}` : STEP_PHRASES.browser;
 
   const parts = name.split("__");
   const isMcp = parts.length >= 3 && parts[0] === "mcp";
   const server = isMcp ? (parts[1] ?? "") : "";
   const tool = isMcp ? parts.slice(2).join("__") : name;
   const role = isMcp ? researchRoleOfTool(server, tool) : null;
-  if (role === "search") return STEP_PHRASES.searchWeb;
-  if (role === "fetch") return STEP_PHRASES.readWeb;
+  if (role === "search") {
+    const q = shortText(args.query ?? args.objective, 22);
+    return q ? `Searching ${q}` : STEP_PHRASES.searchWeb;
+  }
+  if (role === "fetch") {
+    const s = siteLabel(args.url ?? (Array.isArray(args.urls) ? args.urls[0] : undefined));
+    return s ? `Checking ${s}` : STEP_PHRASES.readWeb;
+  }
 
   const words = new Set(wordsOf(`${server} ${tool}`));
   const has = (...any: string[]) => any.some((word) => words.has(word));
+  if (has("routine", "routines", "schedule", "reminder")) return "Scheduling routine";
   if (has("memory", "memories", "remember", "recall"))
     return STEP_PHRASES.memory;
   if (has("calendar", "event", "events")) return STEP_PHRASES.calendar;
@@ -258,8 +373,48 @@ export function stepPhrase(name: string): string | null {
       return STEP_PHRASES.searchEmail;
     return STEP_PHRASES.readEmail;
   }
-  if (has("search") && has("web")) return STEP_PHRASES.searchWeb;
+  if (has("search") && has("web")) {
+    const q = shortText(args.query, 22);
+    return q ? `Searching ${q}` : STEP_PHRASES.searchWeb;
+  }
   return STEP_PHRASES.working;
+}
+
+/**
+ * Contextual mascot pill phrase shown between a finished tool result and the next step/answer
+ * while the turn is still active, instead of reverting to generic "Thinking it through".
+ */
+export function followUpStepPhrase(
+  name: string,
+  rawArgs?: string,
+  contextUrl?: string,
+): string | null {
+  if (UNNAMED_TOOLS.has(name) || /^(ask|show)[A-Z]/.test(name)) return null;
+  const args = parseToolArgs(rawArgs);
+  const site = siteLabel(args.url ?? contextUrl);
+  if (name === "computer_navigate") {
+    return site ? `Checking ${site}` : "Checking page";
+  }
+  if (name === "computer_snapshot" || name === "computer_read") {
+    return site ? `Reviewing ${site}` : "Analyzing page";
+  }
+  if (
+    name === "computer_click" ||
+    name === "computer_click_at" ||
+    name === "computer_type" ||
+    name === "computer_key" ||
+    name === "computer_scroll" ||
+    name === "computer_select_option"
+  ) {
+    return site ? `Updating ${site}` : "Checking updated page";
+  }
+  if (name === "computer_write_file" || name === "computer_run_command" || name === "computer_read_file") {
+    return "Reviewing output";
+  }
+  if (name === "make_page") return "Finishing Make page";
+  if (name === "start_task") return "Launching task";
+  if (name.includes("search")) return "Reviewing search results";
+  return null;
 }
 
 /**

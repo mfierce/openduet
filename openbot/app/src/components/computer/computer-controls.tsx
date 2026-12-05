@@ -7,17 +7,19 @@ import { useComputerControl } from "@/lib/computers/use-control";
 export function ComputerControlButton({
   computerId,
   onTakeControl,
+  className,
 }: {
   computerId: string;
   onTakeControl?: () => void;
+  className?: string;
 }) {
   const { control, busy, problem, change } = useComputerControl(computerId);
   const human = control?.holder === "human";
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className={`flex flex-col items-start gap-1 ${className ? "w-full" : ""}`}>
       <Button
         // 44px to tap (parity-spec 2.11).
-        className="min-h-11"
+        className={`min-h-11 ${className ?? ""}`}
         size="sm"
         variant={human ? "default" : "outline"}
         disabled={busy || !control || control.transitioning}

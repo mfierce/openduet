@@ -26,7 +26,11 @@ import {
 } from "@/lib/approvals";
 import { ongoingChannel } from "@/lib/channels/ongoing";
 import { channelListQueryOptions } from "@/lib/channels/queries";
-import { STEP_PHRASES, stepPhrase } from "@/lib/plugins/tool-name";
+import {
+  followUpStepPhrase,
+  STEP_PHRASES,
+  stepPhrase,
+} from "@/lib/plugins/tool-name";
 
 /**
  * What Chat is doing, for the header's orb to show, as the film's phone header does: it thinks
@@ -164,6 +168,22 @@ export function stepFor(
         (item.kind === "text" && item.role === "user"),
     ) + 1,
   );
+  const lastNavUrl = turn
+    .flatMap((item) => {
+      if (item.kind !== "tool" || item.toolCall.function.name !== "computer_navigate") {
+        return [];
+      }
+      try {
+        const res = item.result ? JSON.parse(item.result) : {};
+        const args = JSON.parse(item.toolCall.function.arguments || "{}");
+        const candidate = res?.url ?? args?.url;
+        return typeof candidate === "string" && candidate ? [candidate] : [];
+      } catch {
+        return [];
+      }
+    })
+    .at(-1);
+
   const running = turn
     .flatMap((item) =>
       item.kind === "tool" &&
@@ -173,11 +193,38 @@ export function stepFor(
           request.action.toolCallId === item.toolCall.id &&
           (request.decision === "deny" || request.decision === "handled"),
       )
-        ? [stepPhrase(item.toolCall.function.name)]
+        ? [
+            stepPhrase(
+              item.toolCall.function.name,
+              item.toolCall.function.arguments,
+              lastNavUrl,
+            ),
+          ]
         : [],
     )
     .findLast((phrase) => phrase !== null);
-  return running ?? THINKING;
+  if (running) return running;
+
+  const lastCompletedTool = turn.findLast(
+    (item) =>
+      item.kind === "tool" &&
+      item.result !== undefined &&
+      stepPhrase(
+        item.toolCall.function.name,
+        item.toolCall.function.arguments,
+        lastNavUrl,
+      ) !== null,
+  );
+  if (lastCompletedTool?.kind === "tool") {
+    const followUp = followUpStepPhrase(
+      lastCompletedTool.toolCall.function.name,
+      lastCompletedTool.toolCall.function.arguments,
+      lastNavUrl,
+    );
+    if (followUp) return followUp;
+  }
+
+  return THINKING;
 }
 
 /** What the pill says once the Bot has been thinking with nothing to show for a while. */

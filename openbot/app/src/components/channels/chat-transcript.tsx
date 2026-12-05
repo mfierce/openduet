@@ -2186,7 +2186,7 @@ export function ChatTranscript({
                   >
                     <ToolActivity
                       group={item}
-                      active={busy && index === items.length - 1}
+                      active={busy && index > turnStart}
                     />
                   </Arriving>
                 </MessageScrollerItem>

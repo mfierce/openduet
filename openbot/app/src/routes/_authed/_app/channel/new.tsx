@@ -115,11 +115,13 @@ function RouteComponent() {
     group ? "" : (recipients[0]?.id ?? ""),
   );
 
-  /*
-   * A page pushed over the app, in Chat's column (parity-spec 2.9): the back disc, "New conversation"
-   * in the title pill, the To field at the head of the thread and Chat's own docked glass reply box.
-   */
-  usePageChrome({ title: "New conversation", column: "phone" });
+  const singleAssistant = Boolean(
+    profiles && profiles.length <= 1 && selected.length === 1,
+  );
+  usePageChrome({
+    title: singleAssistant ? "New chat" : "New conversation",
+    column: "phone",
+  });
 
   if (profiles === undefined && !rosterError) return null;
 
@@ -196,10 +198,24 @@ function RouteComponent() {
     </div>
   );
 
+  const welcomeLead = (
+    <div className="duet-face mx-auto mt-10 mb-6 flex max-w-sm flex-col items-center px-4 text-center">
+      <div className="grid size-14 place-items-center rounded-2xl bg-duet-tile text-duet-violet">
+        <ChannelAvatar participantIds={[recipients[0]?.id ?? "openduet"]} size={32} />
+      </div>
+      <h2 className="type-display mt-4 font-semibold text-duet-ink">
+        Start a new chat
+      </h2>
+      <p className="type-sub mt-1.5 text-duet-ink-2">
+        Ask a question, browse live websites with interactive control, run workspace commands, or launch parallel tasks.
+      </p>
+    </div>
+  );
+
   return (
     <ConversationView
       inShell
-      lead={toField}
+      lead={singleAssistant ? (!sent ? welcomeLead : undefined) : toField}
       // Choosing a coworker answers the "To:" field, so the message is what remains: the caret
       // lands in the composer the moment a recipient exists, whether picked here or in the URL.
       autoFocus

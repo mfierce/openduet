@@ -1,5 +1,6 @@
 import type { Message, RunAgentInput } from "@ag-ui/client";
 import { type AbstractAgent, HttpAgent } from "@ag-ui/client";
+import { createOpenAI } from "@ai-sdk/openai";
 import type { BuiltInAgentConfiguration } from "@copilotkit/runtime/v2";
 import {
   type CopilotKitIntelligence,
@@ -29,6 +30,7 @@ import {
   CoworkerUnavailableError,
 } from "./agents/agent-resolver";
 import {
+  type PlanLanguageModel,
   PlanModel,
   type PlanModelConfig,
   planModelForEnvironment,
@@ -424,6 +426,19 @@ export function builtInAgentConfiguration(
     })) ?? []),
   ];
 
+  const openAiBaseUrl = process.env.OPENAI_BASE_URL?.trim();
+  const useChatCompletions =
+    !planModel &&
+    model.provider === "openai" &&
+    Boolean(openAiBaseUrl) &&
+    process.env.BOT_RESPONSES_API?.trim().toLowerCase() !== "true";
+  const resolvedModel: string | PlanLanguageModel = useChatCompletions
+    ? (createOpenAI({
+        apiKey: apiKey ?? process.env.OPENAI_API_KEY,
+        baseURL: openAiBaseUrl,
+      }).chat(model.defaultModel) as unknown as PlanLanguageModel)
+    : (planModel ?? `${model.provider}/${model.defaultModel}`);
+
   return {
     /*
      * Wrapped only when the Bot holds tools, which is when there is a step loop to end: once a turn's
@@ -432,11 +447,8 @@ export function builtInAgentConfiguration(
      */
     model:
       allTools.length > 0
-        ? endingTurns(
-            planModel ?? `${model.provider}/${model.defaultModel}`,
-            apiKey ?? undefined,
-          )
-        : (planModel ?? `${model.provider}/${model.defaultModel}`),
+        ? endingTurns(resolvedModel, apiKey ?? undefined)
+        : resolvedModel,
     /*
      * The package's role, then the person's own standing instructions, then what this Bot actually
      * holds, then the computer.

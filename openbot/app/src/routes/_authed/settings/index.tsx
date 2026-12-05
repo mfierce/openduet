@@ -13,6 +13,7 @@ import {
   PageShell,
 } from "@/components/layout/page-shell";
 import { StandingInstructions } from "@/components/settings/standing-instructions";
+import { ProviderSettings } from "@/components/settings/provider-settings";
 import { useTheme } from "@/components/theme-provider";
 import {
   Item,
@@ -44,14 +45,12 @@ const PLACES: readonly {
   to: LinkOptions["to"];
   adminOnly?: boolean;
 }[] = [
-  { label: "Bots", icon: "bolt", to: "/bots" },
   { label: "Connections", icon: "plug", to: "/connections" },
   { label: "Capabilities", icon: "box", to: "/capabilities" },
   { label: "Routines", icon: "repeat", to: "/routines" },
   { label: "Approval rules", icon: "shieldCheck", to: "/settings/approvals" },
   { label: "Notifications", icon: "bell", to: "/settings/notifications" },
   { label: "Passwords", icon: "key", to: "/settings/passwords" },
-  { label: "Admin", icon: "shieldLock", to: "/admin", adminOnly: true },
 ];
 
 /**
@@ -82,6 +81,7 @@ function RouteComponent() {
           />
         </div>
       </PageSection>
+      <ProviderSettings />
       <nav aria-label="Settings" className="mt-8 flex flex-col gap-0.5">
         {PLACES.filter(
           (place) => !place.adminOnly || user?.role === "admin",

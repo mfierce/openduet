@@ -57,7 +57,7 @@ export function StandingInstructions() {
 
   return (
     <PageSection
-      description="Applies to every Bot in every conversation. A Bot's role says what it does. This says how you want it done, like your writing style."
+      description="Applies across your conversations and background tasks. Say how you want things done, like your writing style."
       title="Standing instructions"
     >
       {stored.isPending ? null : stored.error ? (

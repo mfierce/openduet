@@ -74,8 +74,8 @@ function rememberTurn(toolCallId: string, patch: RememberedTurn): void {
 const DEFAULT_ASPECT_RATIO = 1280 / 800;
 
 /** Minimum readable inline screen size. */
-const DEFAULT_MIN_WIDTH = 320;
-const DEFAULT_MIN_HEIGHT = 200;
+const DEFAULT_MIN_WIDTH = 240;
+const DEFAULT_MIN_HEIGHT = 160;
 
 /** Preload without failing the poll loop when a frame cannot be decoded early. */
 async function preloadFrame(base64: string): Promise<void> {
@@ -156,8 +156,7 @@ function NothingToSee({
           <span className="font-medium">Can't show the screen right now</span>
           <span>{problem}</span>
           <span>
-            The Bot may still be working. If this keeps happening, ask an admin
-            to check its Computer.
+            The assistant may still be working. Tap Retry to refresh the local browser view.
           </span>
         </>
       ) : blankBrowser ? (
@@ -224,6 +223,8 @@ export function ComputerView({
   const [expanded, setExpanded] = useState(false);
   const [streamProblem, setStreamProblem] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [navDraft, setNavDraft] = useState("");
+  const [typeDraft, setTypeDraft] = useState("");
   /**
    * A finished turn is history, and history is not polled.
    *
@@ -259,7 +260,7 @@ export function ComputerView({
     busy: changingControl,
     change: changeControl,
     refresh: refreshControl,
-  } = useComputerControl(computerId, !settled);
+  } = useComputerControl(computerId);
   /** Held only until it is sent. Never lifted into a URL, a log, or anything that outlives this form. */
   const [secret, setSecret] = useState("");
   const [secretProblem, setSecretProblem] = useState<string | null>(null);
@@ -293,13 +294,21 @@ export function ComputerView({
    * so there is nothing left here to race.
    */
   useEffect(() => {
+    if (!toolCallId || !shot || isBlankBrowser(shot)) return;
+    REMEMBERED_TURNS.set(toolCallId, {
+      ...(REMEMBERED_TURNS.get(toolCallId) ?? {}),
+      asked: true,
+      page: {
+        url: shot.url ?? page?.url,
+        ...(page?.title ? { title: page.title } : {}),
+      },
+      frame: { base64: shot.base64, url: shot.url ?? "" },
+    });
+  }, [toolCallId, shot, page?.url, page?.title]);
+
+  useEffect(() => {
     if (!toolCallId || !settled) return;
     const remembered = REMEMBERED_TURNS.get(toolCallId);
-    /*
-     * Asked once per turn, answer or not. Without remembering the empty answer, every turn from
-     * before this shipped refetched nothing on every remount, which on a long transcript is one
-     * pointless request per turn per scroll.
-     */
     if (remembered?.frame || remembered?.asked) return;
     let current = true;
 
@@ -403,7 +412,7 @@ export function ComputerView({
    * its result arriving, and that frame is of whatever the Bot has open now rather than of this turn.
    */
   const drawn = settled
-    ? keptFrame
+    ? (keptFrame ?? (shot && !blankBrowser ? { base64: shot.base64, url: shot.url ?? "" } : null))
     : shot
       ? { base64: shot.base64, url: shot.url ?? "" }
       : null;
@@ -418,42 +427,65 @@ export function ComputerView({
    * gets the live socket whatever is on it, because once a person is driving the stream is the truth
    * about the page and a placeholder over it would be the view arguing with them.
    */
-  const showLiveScreen = !settled && (showScreen || driving);
-  /**
-   * Whether the wheel in somebody's hands is the wheel THIS tile is showing.
-   *
-   * A person can take control mid-navigation, and the turn then settles under them. `driving` stays
-   * true, because it is true: they are driving the browser. It is just not the browser in this
-   * picture any more. Left ungated, the frozen tile asserted "You have control" over a page from an
-   * hour ago, with the hand-back footer already gone and the backdrop refusing to close because it
-   * believed somebody was driving it.
-   */
-  const wheelHere = driving && !settled;
+  const showLiveScreen = driving || (!settled && showScreen);
+  const wheelHere = driving;
+  const pageUrl = drawn?.url || knownPage?.url || "";
+  const pageTitle =
+    knownPage?.title?.trim() || (pageUrl ? hostOf(pageUrl) : "Browser");
+  const pageHost = pageUrl
+    ? hostOf(pageUrl)
+    : !settled
+      ? "Loading page…"
+      : "Session ready";
 
   const polledScreen = showScreen ? (
     <img
       src={`data:image/png;base64,${drawn.base64}`}
       alt="What the Bot is looking at"
-      // Keep unexpected screenshot dimensions inside the reserved frame.
-      className="absolute inset-0 h-full w-full object-contain opacity-100 transition-opacity duration-[var(--duet-dur-enter)] starting:opacity-0"
+      // Edge-to-edge top-aligned crop matching Meta Muse / OpenMuse card preview.
+      className="absolute inset-0 h-full w-full object-cover object-top opacity-100 transition-opacity duration-[var(--duet-dur-enter)] starting:opacity-0"
     />
   ) : null;
 
   return (
     <>
-      <figure ref={previewRef} className="overflow-hidden rounded-2xl border">
-        {/* Inline preview remains in transcript; click opens a readable full-size view. */}
+      <figure
+        ref={previewRef}
+        className="w-full max-w-[440px] space-y-2.5 overflow-hidden rounded-2xl border bg-card/80 p-3 shadow-sm"
+      >
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-500">
+            <DuetIcon name="globe" size={20} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold text-sm leading-tight">Browser</div>
+            <div className="truncate text-muted-foreground text-xs">
+              {pageTitle}
+            </div>
+          </div>
+          {driving ? (
+            <span className="shrink-0 rounded-full bg-blue-500/15 px-2.5 py-0.5 font-medium text-blue-500 text-xs">
+              Controlling
+            </span>
+          ) : !settled ? (
+            <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-medium text-emerald-500 text-xs">
+              <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+              Live
+            </span>
+          ) : showScreen ? (
+            <span
+              aria-label="Page captured"
+              className="flex size-6 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500"
+            >
+              <DuetIcon name="check" size={14} />
+            </span>
+          ) : null}
+        </div>
+        {/* Embedded live preview frame inside rounded border, matching Muse mobile cards. */}
         <button
           type="button"
           onClick={() => setExpanded(true)}
-          /*
-           * Opens whether or not there is a picture in it. It used to be disabled without one, and
-           * the wheel is down there: a blank browser, a screen that had not arrived yet, or a
-           * computer that could not be reached left a person with no way to take control at all —
-           * the states where they most want it. With nothing to draw the full-size view shows these
-           * same words, and the wheel below them.
-           */
-          className="relative block w-full cursor-pointer bg-muted"
+          className="relative block w-full cursor-pointer overflow-hidden rounded-xl border bg-white"
           style={frameStyle}
           aria-label="Open the Bot's screen full size"
         >
@@ -603,23 +635,33 @@ export function ComputerView({
           </form>
         ) : null}
 
-        {!settled ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
-            <span className="text-xs text-muted-foreground">
+        <div className="flex flex-col gap-2 pt-0.5">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="min-w-0 truncate">
               {!control
-                ? "Checking who has control…"
+                ? "Checking control…"
                 : control.transitioning
-                  ? "Finishing the current action…"
+                  ? "Finishing current action…"
                   : driving
-                    ? "You have control. Open the screen to click and type."
-                    : "The Bot has control."}
+                    ? "You have control — tap screen to drive"
+                    : !settled
+                      ? "Live browser — watch or step in"
+                      : pageHost}
             </span>
-            <ComputerControlButton
-              computerId={computerId}
-              onTakeControl={() => setExpanded(true)}
-            />
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              className="shrink-0 font-medium text-foreground underline-offset-2 hover:underline"
+            >
+              Open browser
+            </button>
           </div>
-        ) : null}
+          <ComputerControlButton
+            computerId={computerId}
+            className="w-full justify-center rounded-xl"
+            onTakeControl={() => setExpanded(true)}
+          />
+        </div>
       </figure>
 
       {/*
@@ -646,32 +688,39 @@ export function ComputerView({
                 className={`absolute inset-0 bg-black/80 ${wheelHere ? "cursor-default" : "cursor-zoom-out"}`}
               />
               {/* A card holding the screen, with who and the wheel centered beneath it. */}
-              <div className="relative flex w-full max-w-[70vw] min-w-0 flex-col rounded-2xl bg-background p-4 shadow-2xl">
+              <div className="relative flex w-full max-w-[95vw] sm:max-w-[70vw] min-w-0 flex-col rounded-2xl bg-background p-3 sm:p-4 shadow-2xl">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-500">
+                      <DuetIcon name="globe" size={16} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-xs">
+                        {pageTitle}
+                      </div>
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {pageHost}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close"
+                    onClick={() => setExpanded(false)}
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg border text-muted-foreground hover:bg-muted"
+                  >
+                    <DuetIcon name="x" size={16} />
+                  </button>
+                </div>
                 {/*
                   Overlay uses the live socket; the inline card keeps low-cost polling. With no page
                   to draw it reserves the same frame and says the same thing the card does — the
                   wheel below is the reason this view opens at all in that state.
                 */}
                 <div
-                  className={`relative max-h-[75vh] min-h-0 overflow-auto rounded-xl ${showLiveScreen ? "bg-black" : "bg-muted"}`}
+                  className={`relative max-h-[75vh] min-h-0 overflow-auto rounded-xl border ${showLiveScreen ? "bg-black" : drawn ? "bg-white" : "bg-muted"}`}
                 >
-                  {settled && drawn ? (
-                    /*
-                     * A record, opened larger. Not a window on the browser.
-                     *
-                     * Zooming a past turn used to mount the live stream and offer Take control, so
-                     * the one gesture for looking closer at what a turn did was also the one that
-                     * replaced it with whatever the Bot has open now. The kept frame exists to stop
-                     * exactly that; its own zoom control was undoing it.
-                     */
-                    <div className="relative w-full" style={{ aspectRatio }}>
-                      <img
-                        alt="What this turn had open"
-                        className="absolute inset-0 h-full w-full object-contain"
-                        src={`data:image/png;base64,${drawn.base64}`}
-                      />
-                    </div>
-                  ) : showLiveScreen ? (
+                  {showLiveScreen ? (
                     <div className="relative w-full" style={{ aspectRatio }}>
                       <LiveScreen
                         computerId={computerId}
@@ -701,6 +750,14 @@ export function ComputerView({
                         </div>
                       ) : null}
                     </div>
+                  ) : drawn ? (
+                    <div className="relative w-full" style={{ aspectRatio }}>
+                      <img
+                        alt="What this turn had open"
+                        className="absolute inset-0 h-full w-full object-cover object-top"
+                        src={`data:image/png;base64,${drawn.base64}`}
+                      />
+                    </div>
                   ) : (
                     <div className="relative w-full" style={{ aspectRatio }}>
                       <NothingToSee
@@ -712,46 +769,124 @@ export function ComputerView({
                     </div>
                   )}
                 </div>
-                {/*
-                  NOT ON A TURN THAT IS OVER. Every past turn used to carry the wheel and the
-                  standing "who is driving" prose under a picture of a page it opened an hour ago,
-                  offering control of whatever the Bot has open now. Those sentences are about the
-                  present and this view is a record; a record does not get a steering wheel.
-                */}
                 {control?.transitioning ? (
                   <p className="mt-3 text-center text-sm">
                     Finishing the current action before giving you control…
                   </p>
                 ) : null}
-                {settled ? null : (
-                  <div className="mt-4 flex items-center justify-center gap-4">
-                    <span className="flex min-w-0 items-center gap-2 text-sm">
-                      {name ? (
-                        <span className="flex shrink-0 items-center gap-1.5 font-medium">
-                          <ChannelAvatar
-                            participantIds={[computerId]}
-                            size={20}
-                          />
-                          {name}
-                        </span>
-                      ) : null}
-                      {driving ? (
-                        <span className="truncate text-muted-foreground">
-                          You have control. Click and type on the page.
-                          {control?.reason ? ` ${control.reason}` : null}
-                        </span>
-                      ) : control?.requested ? (
-                        <span className="truncate text-muted-foreground">
-                          <strong className="font-medium text-foreground">
-                            The Bot needs you.
-                          </strong>{" "}
-                          {control.reason}
-                        </span>
-                      ) : null}
-                    </span>
-                    <ComputerControlButton computerId={computerId} />
+                <div className="mt-4 flex items-center justify-center gap-4">
+                  <span className="flex min-w-0 items-center gap-2 text-sm">
+                    {name ? (
+                      <span className="flex shrink-0 items-center gap-1.5 font-medium">
+                        <ChannelAvatar
+                          participantIds={[computerId]}
+                          size={20}
+                        />
+                        {name}
+                      </span>
+                    ) : null}
+                    {driving ? (
+                      <span className="truncate text-muted-foreground">
+                        You have control. Tap, drag, or type below.
+                        {control?.reason ? ` ${control.reason}` : null}
+                      </span>
+                    ) : control?.requested ? (
+                      <span className="truncate text-muted-foreground">
+                        <strong className="font-medium text-foreground">
+                          The Bot needs you.
+                        </strong>{" "}
+                        {control.reason}
+                      </span>
+                    ) : null}
+                  </span>
+                  <ComputerControlButton computerId={computerId} />
+                </div>
+                {driving ? (
+                  <div className="mt-3 flex flex-col gap-2 border-t pt-3">
+                    <form
+                      className="flex items-center gap-2"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        const target = navDraft.trim();
+                        if (!target) return;
+                        await fetch(`/api/computers/${encodeURIComponent(computerId)}/human/navigate`, {
+                          method: "POST",
+                          headers: { "content-type": "application/json" },
+                          body: JSON.stringify({ url: target }),
+                        }).catch(() => {});
+                        setNavDraft("");
+                      }}
+                    >
+                      <button
+                        className="h-9 shrink-0 rounded-lg border px-2.5 text-xs font-medium hover:bg-muted"
+                        onClick={() => {
+                          void fetch(`/api/computers/${encodeURIComponent(computerId)}/human/key`, {
+                            method: "POST",
+                            headers: { "content-type": "application/json" },
+                            body: JSON.stringify({ key: "BrowserBack" }),
+                          }).catch(() => {});
+                        }}
+                        type="button"
+                      >
+                        Back
+                      </button>
+                      <input
+                        aria-label="Navigate URL"
+                        className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-2.5 text-xs outline-none"
+                        onChange={(e) => setNavDraft(e.target.value)}
+                        placeholder={drawn?.url || "Enter website URL…"}
+                        value={navDraft}
+                      />
+                      <button
+                        className="h-9 shrink-0 rounded-lg bg-foreground px-3 text-background text-xs font-medium"
+                        type="submit"
+                      >
+                        Go
+                      </button>
+                    </form>
+                    <form
+                      className="flex items-center gap-2"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        const txt = typeDraft;
+                        if (!txt) return;
+                        await fetch(`/api/computers/${encodeURIComponent(computerId)}/human/type`, {
+                          method: "POST",
+                          headers: { "content-type": "application/json" },
+                          body: JSON.stringify({ text: txt }),
+                        }).catch(() => {});
+                        setTypeDraft("");
+                      }}
+                    >
+                      <input
+                        aria-label="Type into focused page field"
+                        className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-2.5 text-xs outline-none"
+                        onChange={(e) => setTypeDraft(e.target.value)}
+                        placeholder="Type text into active field…"
+                        value={typeDraft}
+                      />
+                      <button
+                        className="h-9 shrink-0 rounded-lg border px-3 text-xs font-medium hover:bg-muted"
+                        type="submit"
+                      >
+                        Type
+                      </button>
+                      <button
+                        className="h-9 shrink-0 rounded-lg border px-2.5 text-xs font-medium hover:bg-muted"
+                        onClick={() => {
+                          void fetch(`/api/computers/${encodeURIComponent(computerId)}/human/key`, {
+                            method: "POST",
+                            headers: { "content-type": "application/json" },
+                            body: JSON.stringify({ key: "Enter" }),
+                          }).catch(() => {});
+                        }}
+                        type="button"
+                      >
+                        Enter
+                      </button>
+                    </form>
                   </div>
-                )}
+                ) : null}
                 {!settled && (
                   <DemonstrationRecorder
                     botId={computerId}

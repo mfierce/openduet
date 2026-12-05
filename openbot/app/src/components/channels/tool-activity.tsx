@@ -78,8 +78,9 @@ export function groupToolSteps(
 }
 
 function foldable(item: ToolItem, isDrawn: (name: string) => boolean): boolean {
-  if (isBrowserStep(item)) return true;
   const name = item.toolCall.function.name;
+  if (name === "computer_navigate") return false;
+  if (isBrowserStep(item)) return true;
   if (!name.startsWith("mcp__") && isDrawn(name)) return false;
   /*
    * The app-access card is drawn from a server tool's answer, so no renderer registers it and the
@@ -540,14 +541,23 @@ export function ToolActivity({
   const current = steps.find((step) => step.pending);
   const issues = steps.filter((step) => step.failed || step.refused).length;
   const kinds = [...new Set(steps.map((step) => step.kind))];
+  const browserStillWorking =
+    active && kinds.includes("browser") && issues === 0;
+  const stillRunning = running || browserStillWorking;
   // The folded line draws its own steps, so a waiting approval gets its card beside it, not inside.
   return (
     <>
       <ToolLine
         icon={<IconStack kinds={kinds} />}
-        label={running && current ? `${current.label}…` : summarise(steps)}
+        label={
+          running && current
+            ? `${current.label}…`
+            : browserStillWorking
+              ? "Using the browser"
+              : summarise(steps)
+        }
         detail={issues ? plural(issues, "issue", "issues") : undefined}
-        running={running}
+        running={stillRunning}
       >
         <ol className="space-y-2 py-1">
           {steps.map((step) => (

@@ -481,16 +481,103 @@ export function LiveScreen({
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [driving, connected, at, send]);
 
+  // Mobile touchscreen forwarding while driving: tap triggers a real click at mapped coordinates,
+  // and finger drags scroll the live browser page smoothly.
+  const touchOrigin = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    dragged: boolean;
+  } | null>(null);
+
+  const onTouchStart = useCallback(
+    (event: React.TouchEvent<HTMLCanvasElement>) => {
+      if (!driving || !connected || event.touches.length !== 1) return;
+      const t = event.touches[0];
+      touchOrigin.current = {
+        startX: t.clientX,
+        startY: t.clientY,
+        lastX: t.clientX,
+        lastY: t.clientY,
+        dragged: false,
+      };
+    },
+    [driving, connected],
+  );
+
+  const onTouchMove = useCallback(
+    (event: React.TouchEvent<HTMLCanvasElement>) => {
+      if (!driving || !connected || !touchOrigin.current || event.touches.length !== 1)
+        return;
+      const t = event.touches[0];
+      const dx = touchOrigin.current.lastX - t.clientX;
+      const dy = touchOrigin.current.lastY - t.clientY;
+      touchOrigin.current.lastX = t.clientX;
+      touchOrigin.current.lastY = t.clientY;
+      if (
+        Math.abs(t.clientX - touchOrigin.current.startX) > 10 ||
+        Math.abs(t.clientY - touchOrigin.current.startY) > 10
+      ) {
+        touchOrigin.current.dragged = true;
+      }
+      if (touchOrigin.current.dragged) {
+        const point = at({ clientX: t.clientX, clientY: t.clientY });
+        if (!point) return;
+        send({
+          type: "wheel",
+          ...point,
+          deltaX: dx * 1.6,
+          deltaY: dy * 1.6,
+          modifiers: 0,
+        });
+      }
+    },
+    [driving, connected, at, send],
+  );
+
+  const onTouchEnd = useCallback(
+    (event: React.TouchEvent<HTMLCanvasElement>) => {
+      const origin = touchOrigin.current;
+      touchOrigin.current = null;
+      if (!driving || !connected || !origin || origin.dragged) return;
+      const t = event.changedTouches[0];
+      if (!t) return;
+      const point = at({ clientX: t.clientX, clientY: t.clientY });
+      if (!point) return;
+      send({
+        type: "mouse",
+        event: "pressed",
+        ...point,
+        button: "left",
+        clickCount: 1,
+        modifiers: 0,
+      });
+      send({
+        type: "mouse",
+        event: "released",
+        ...point,
+        button: "left",
+        clickCount: 1,
+        modifiers: 0,
+      });
+    },
+    [driving, connected, at, send],
+  );
+
   return (
     <canvas
       ref={canvasRef}
-      className={`block h-auto w-full ${driving ? "cursor-crosshair" : ""}`}
+      className={`block h-auto w-full touch-none ${driving ? "cursor-crosshair" : ""}`}
       // Only forward input during takeover.
       {...(driving
         ? {
             onMouseDown: onMouse("pressed"),
             onMouseUp: onMouse("released"),
             onMouseMove: onMouse("moved"),
+            onTouchStart,
+            onTouchMove,
+            onTouchEnd,
             onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
           }
         : {})}

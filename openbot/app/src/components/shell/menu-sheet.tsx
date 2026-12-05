@@ -1,29 +1,30 @@
-import { IconArchive, IconChevronRight, IconStack2 } from "@tabler/icons-react";
+import {
+  IconArchive,
+  IconChevronRight,
+  IconMessagePlus,
+  IconTrash,
+} from "@tabler/icons-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, type LinkOptions, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useId, useRef, useState } from "react";
-import { BotsNavBadge } from "@/components/bot-profile/attention";
-import { ChannelGlyph } from "@/components/duet/channel-look";
 import { DuetIcon, type DuetIconName } from "@/components/duet/icons";
 import {
   Sheet,
   SheetContent,
   SheetDescription,
-  SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useOnScreen } from "@/hooks/use-on-screen";
-import { signOutMutationOptions } from "@/lib/auth/mutations";
-import { currentUserQueryOptions } from "@/lib/auth/queries";
 import {
   conversationTitle,
   firstMessageQueryOptions,
 } from "@/lib/channels/conversation-title";
-import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
-import { archiveDuetChannelMutationOptions } from "@/lib/duet-channels/mutations";
+import { deleteChannelMutationOptions } from "@/lib/channels/mutations";
+import {
+  archiveDuetChannelMutationOptions,
+} from "@/lib/duet-channels/mutations";
 import type { DuetChannel } from "@/lib/duet-channels/queries";
 import { useDuetChannels } from "@/lib/duet-channels/use-channel";
-import { appConfig } from "@/lib/generated/application-config";
 import { cn } from "@/lib/utils";
 import { queryClient } from "@/query-client";
 
@@ -34,12 +35,8 @@ type Page = {
   badge?: ReactNode;
 };
 
-/**
- * The pages OpenBot's sidebar used to list, other than Settings. A person sets their Bots up here
- * and comes back rarely, so these wait under Manage, closed until somebody opens it.
- */
+/** Configuration pages kept folded under Manage at the foot of the drawer. */
 const MANAGE_PAGES: Page[] = [
-  { label: "Bots", to: "/bots", icon: "bolt", badge: <BotsNavBadge /> },
   { label: "Connections", to: "/connections", icon: "plug" },
   { label: "Capabilities", to: "/capabilities", icon: "box" },
   { label: "Routines", to: "/routines", icon: "repeat" },
@@ -88,10 +85,7 @@ function useRememberedGroup(key: string) {
   };
 }
 
-/**
- * A row in the menu: a line glyph and the place's name at the drawer's size (parity-spec 1.1, 2.3),
- * at least 48px tall, on the filled capsule when it is where you are.
- */
+/** A row in the menu: a line glyph and the place's name at the drawer's size. */
 const ROW =
   "type-nav flex min-h-12 w-full items-center gap-3 rounded-[22px] px-3 font-medium text-duet-ink transition-colors duration-[var(--duet-dur-tap)] hover:bg-duet-tile active:bg-duet-tile focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-duet-accent/40 [&_svg]:shrink-0 [&_svg]:text-duet-ink-2";
 
@@ -100,145 +94,147 @@ function RowIcon({ name }: { name: DuetIconName }) {
   return <DuetIcon name={name} size={22} />;
 }
 
-/** A row with a disc, a name and a line under it: Everything and each channel. */
-const TALL_ROW =
-  "flex min-h-[50px] w-full items-center gap-3 rounded-[24px] px-2.5 py-1.5 text-left transition-colors hover:bg-duet-tile focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-duet-violet/40";
-
 /**
- * The drawer behind the header's left disc, which is for focus, not history. From the top: the
- * wordmark; Everything, which is Chat, the one thread; the person's channels, each its icon on a
- * disc in its colour, its name and its purpose; New channel; and Archived, folded. The pages that set
- * things up sit under Manage at the foot, closed by default, with Settings on its own under it.
- *
- * The channels take whatever height is left and scroll by themselves, so the rows above and below
- * stay put. New channel is the shell's to open (`onNewChannel`), so its sheet stands on its own
- * rather than over this one. Admin only for admins; Sign out only where signing out means something.
+ * Chat-first drawer behind the top-left menu button:
+ * `+ New chat` at the top, followed by scrollable Chat history (every conversation newest-first
+ * with instant access and delete), then `Manage` (Connections, Capabilities, Routines, Approval rules)
+ * and `Settings` anchored at the bottom.
  */
 export function MenuSheet({
   open,
   onOpenChange,
-  onNewChannel,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** New channel was pressed: close the drawer and open the sheet. Absent, the row is not drawn. */
+  /** Retained in props signature for backwards compatibility with AppShell. */
   onNewChannel?: () => void;
 }) {
   const navigate = useNavigate();
-  const { data: user } = useQuery(currentUserQueryOptions());
-  const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
-  const signOut = useMutation(signOutMutationOptions(queryClient));
   const manage = useRememberedGroup(MANAGE_STORAGE_KEY);
   const archived = useRememberedGroup(ARCHIVED_STORAGE_KEY);
   const { bot, list } = useDuetChannels();
   const unarchive = useMutation(archiveDuetChannelMutationOptions(queryClient));
+  const deleteChannel = useMutation(deleteChannelMutationOptions(queryClient));
   const close = () => onOpenChange(false);
-  // In the order they were made, so a channel keeps its place however recently it was used.
-  const channels = [...(list.data?.channels ?? [])].sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt),
-  );
-  /*
-   * A channel is a conversation made or kept as one: it has a look of its own ("dressed"). Every
-   * other conversation is from before channels, and is listed under Archived as one of the
-   * "Earlier conversations", titled by what it is about, never as a channel named after the Bot.
-   */
-  const current = channels.filter(
-    (channel) => channel.dressed && channel.archivedAt === null,
-  );
-  // Newest put away first.
-  const away = channels
-    .filter((channel) => channel.dressed && channel.archivedAt !== null)
-    .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
-  // Most recently used first. One where nothing was ever said has nothing to go back to.
-  const earlier = channels
-    .filter((channel) => !channel.dressed && channel.lastMessageAt !== null)
+
+  const everythingId = list.data?.everythingId ?? null;
+  const allChannels = list.data?.channels ?? [];
+
+  // Show all active/unarchived conversations in chat history sorted newest activity first.
+  const history = [...allChannels]
+    .filter(
+      (channel) =>
+        channel.archivedAt === null &&
+        (channel.id === everythingId ||
+          channel.lastMessageAt !== null ||
+          channel.dressed),
+    )
     .sort((a, b) =>
       (b.lastMessageAt ?? b.createdAt).localeCompare(
         a.lastMessageAt ?? a.createdAt,
       ),
     );
 
+  // Archived items (only shown when non-empty).
+  const away = [...allChannels]
+    .filter((channel) => channel.archivedAt !== null)
+    .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+
+  const handleNewChat = () => {
+    close();
+    void navigate({
+      to: "/channel/new",
+      search: bot?.id ? { agent: bot.id } : {},
+    });
+  };
+
   return (
     <Sheet onOpenChange={onOpenChange} open={open}>
-      {/*
-       * No close button (parity-spec 1.1): the drawer closes on the strip of screen beside it, on
-       * Escape, and on choosing a row. The X it had was a 26px target.
-       */}
       <SheetContent
-        className="duet-face w-[340px] gap-0 bg-duet-surface p-0 sm:max-w-[340px]"
+        className="duet-face w-[320px] gap-0 bg-duet-surface p-0 sm:max-w-[340px]"
         showCloseButton={false}
         side="left"
       >
-        <SheetHeader className="px-5 pt-5 pb-3">
-          <SheetTitle className="type-display font-semibold text-duet-ink">
-            {appConfig.brand.productName}
-          </SheetTitle>
-          <SheetDescription className="type-sub truncate text-duet-ink-2">
-            {user?.name || user?.email}
-          </SheetDescription>
-        </SheetHeader>
+        <SheetTitle className="sr-only">Menu</SheetTitle>
+        <SheetDescription className="sr-only">
+          Start a new chat, browse chat history, and open settings
+        </SheetDescription>
+
         <nav
           aria-label="Menu"
-          className="flex min-h-0 flex-1 flex-col px-3 pb-4"
+          className="flex min-h-0 flex-1 flex-col px-3 pt-5 pb-4"
         >
-          {/* Exact, as on the tab bar, so Everything is marked current on Chat alone. */}
-          <Link
-            activeOptions={{ exact: true }}
-            activeProps={{ className: "bg-duet-tile" }}
-            className={TALL_ROW}
-            onClick={close}
-            to="/"
+          <button
+            className="flex min-h-12 w-full shrink-0 cursor-pointer items-center gap-3 rounded-[22px] bg-duet-black px-4 font-semibold text-[16px] text-duet-on-black transition-transform duration-[var(--duet-dur-tap)] hover:brightness-110 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-duet-violet/40"
+            onClick={handleNewChat}
+            type="button"
           >
-            <span
-              aria-hidden
-              className="grid size-6 shrink-0 place-items-center text-duet-violet"
-            >
-              <IconStack2 size={24} stroke={1.9} />
-            </span>
-            <RowText line={EVERYTHING_LINE} name="Everything" wrap />
-          </Link>
-          {/*
-           * Only the channels scroll (parity-spec 1.1), and Archived's rows once it is open. New
-           * channel and Archived stay put right under the channels however many there are, so New
-           * channel is never pushed out of reach below a long list.
-           */}
-          <div className="mt-1 flex min-h-0 flex-1 flex-col">
+            <IconMessagePlus size={20} stroke={1.9} />
+            New Chat
+          </button>
+
+          <p
+            aria-hidden
+            className="type-label mt-4 px-3 pb-1 font-medium text-duet-ink-2"
+          >
+            Chat history
+          </p>
+
+          <div className="flex min-h-0 flex-1 flex-col">
             <div
-              className="min-h-0 shrink overflow-y-auto overscroll-contain"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
               data-testid="drawer-channels"
             >
               {bot === undefined || list.isPending ? null : list.error ? (
                 <p className="type-sub px-3 py-2 text-duet-red" role="alert">
-                  Couldn't load your channels. Reload the page.
+                  Couldn't load your chat history. Reload the page.
                 </p>
-              ) : current.length > 0 ? (
-                /*
-                 * Indented under Everything and joined to it by a hairline, which runs down from
-                 * Everything's icon: these are the parts of the one thread, not threads beside it.
-                 */
-                <ul
-                  aria-label="Channels"
-                  className="ml-[21px] flex flex-col border-duet-ink-3/40 border-l pl-1.5"
-                >
-                  {current.map((channel) => (
-                    <li key={channel.id}>
-                      <ChannelLink channel={channel} onOpen={close} />
+              ) : history.length === 0 ? (
+                <p className="type-sub px-3 py-2 text-duet-ink-3">
+                  No chats yet. Start one above.
+                </p>
+              ) : (
+                <ul aria-label="Chat history" className="flex flex-col gap-0.5">
+                  {history.map((conversation) => (
+                    <li
+                      className="group flex items-center gap-1"
+                      key={conversation.id}
+                    >
+                      <HistoryLink
+                        botName={bot.name}
+                        className="min-w-0 flex-1"
+                        conversation={conversation}
+                        isPrimary={conversation.id === everythingId}
+                        onOpen={close}
+                      />
+                      {conversation.id !== everythingId ? (
+                        <button
+                          aria-label="Delete chat"
+                          className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full text-duet-ink-3 opacity-80 transition-colors hover:bg-duet-tile hover:text-duet-red focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-duet-violet/40 disabled:opacity-40"
+                          disabled={deleteChannel.isPending}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            deleteChannel.mutate(conversation.id, {
+                              onSuccess: () => {
+                                void queryClient.invalidateQueries({
+                                  queryKey: ["duet-channels"],
+                                });
+                              },
+                            });
+                          }}
+                          type="button"
+                        >
+                          <IconTrash size={16} stroke={1.8} />
+                        </button>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
-              ) : null}
+              )}
             </div>
-            {onNewChannel && bot ? (
-              <button
-                className={cn(ROW, "mt-1 shrink-0")}
-                onClick={onNewChannel}
-                type="button"
-              >
-                <RowIcon name="plus" />
-                New channel
-              </button>
-            ) : null}
-            {away.length > 0 || earlier.length > 0 ? (
+
+            {away.length > 0 ? (
               <>
                 <h2 className="mt-1 shrink-0">
                   <button
@@ -260,20 +256,22 @@ export function MenuSheet({
                   </button>
                 </h2>
                 <div
-                  className="min-h-0 shrink overflow-y-auto overscroll-contain"
+                  className="max-h-40 min-h-0 shrink overflow-y-auto overscroll-contain"
                   hidden={!archived.open}
                   id={archived.id}
                 >
-                  <ul aria-label="Archived channels" className="flex flex-col">
+                  <ul aria-label="Archived chats" className="flex flex-col">
                     {away.map((channel) => (
                       <li className="flex items-center gap-1" key={channel.id}>
-                        <ChannelLink
+                        <HistoryLink
+                          botName={bot?.name ?? "OpenDuet"}
                           className="min-w-0 flex-1"
-                          channel={channel}
+                          conversation={channel}
+                          isPrimary={false}
                           onOpen={close}
                         />
                         <button
-                          aria-label={`Unarchive ${channel.name}`}
+                          aria-label={`Restore ${channel.name}`}
                           className="type-label shrink-0 rounded-full px-3 py-1.5 font-semibold text-duet-ink-2 outline-none transition-colors hover:bg-duet-tile focus-visible:ring-3 focus-visible:ring-duet-violet/40 disabled:opacity-50"
                           disabled={
                             unarchive.isPending &&
@@ -287,44 +285,16 @@ export function MenuSheet({
                           }
                           type="button"
                         >
-                          Unarchive
+                          Restore
                         </button>
                       </li>
                     ))}
                   </ul>
-                  {earlier.length > 0 && archived.open ? (
-                    <>
-                      {/* A label, not a heading: the menu keeps one heading level. */}
-                      <p
-                        aria-hidden
-                        className="type-label mt-2 px-3 pb-1 font-medium text-duet-ink-2"
-                      >
-                        Earlier conversations
-                      </p>
-                      <ul
-                        aria-label="Earlier conversations"
-                        className="flex flex-col"
-                      >
-                        {earlier.map((conversation) => (
-                          <li key={conversation.id}>
-                            <EarlierLink
-                              conversation={conversation}
-                              onOpen={close}
-                            />
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  ) : null}
                 </div>
-                {unarchive.error ? (
-                  <p className="type-label px-3 text-duet-red" role="alert">
-                    {unarchive.error.message}
-                  </p>
-                ) : null}
               </>
             ) : null}
           </div>
+
           <div className="mt-2 flex shrink-0 flex-col border-duet-hair border-t pt-2">
             <h2>
               <button
@@ -343,8 +313,6 @@ export function MenuSheet({
                   size={22}
                 />
                 Manage
-                {/* Closed, the group would hide the Bots badge, so the badge rides on Manage instead. */}
-                {manage.open ? null : <BotsNavBadge />}
               </button>
             </h2>
             <div className="flex flex-col" hidden={!manage.open} id={manage.id}>
@@ -361,17 +329,6 @@ export function MenuSheet({
                   {page.badge}
                 </Link>
               ))}
-              {user?.role === "admin" ? (
-                <Link
-                  activeProps={{ className: "bg-duet-tile" }}
-                  className={ROW}
-                  onClick={close}
-                  to="/admin"
-                >
-                  <RowIcon name="shieldLock" />
-                  Admin
-                </Link>
-              ) : null}
             </div>
             <Link
               activeProps={{ className: "bg-duet-tile" }}
@@ -382,21 +339,6 @@ export function MenuSheet({
               <RowIcon name="settings" />
               Settings
             </Link>
-            {capabilities?.localEvaluation === false ? (
-              <button
-                className={ROW}
-                disabled={signOut.isPending}
-                onClick={async () => {
-                  await signOut.mutateAsync();
-                  close();
-                  await navigate({ to: "/sign" });
-                }}
-                type="button"
-              >
-                <RowIcon name="logout" />
-                Sign out
-              </button>
-            ) : null}
           </div>
         </nav>
       </SheetContent>
@@ -404,92 +346,30 @@ export function MenuSheet({
   );
 }
 
-/** A name in the row's ink, and one line under it, cut short unless it is Everything's own. */
-function RowText({
-  name,
-  line,
-  wrap = false,
-}: {
-  name: string;
-  line: string | null;
-  wrap?: boolean;
-}) {
-  return (
-    <span className="min-w-0 flex-1">
-      <span className="block truncate font-medium text-[18px] text-duet-ink leading-[22px]">
-        {name}
-      </span>
-      {line ? (
-        <span
-          className={cn(
-            "block text-[13px] text-duet-ink-2 leading-[17px]",
-            wrap ? undefined : "truncate",
-          )}
-        >
-          {line}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-/** One channel: its disc, its name and its purpose. A conversation with several Bots opens its group. */
-function ChannelLink({
-  channel,
+/** One conversation row in the drawer's chat history. */
+function HistoryLink({
+  conversation,
+  botName,
+  isPrimary,
   onOpen,
   className,
 }: {
-  channel: DuetChannel;
+  conversation: DuetChannel;
+  botName: string;
+  isPrimary: boolean;
   onOpen: () => void;
   className?: string;
-}) {
-  const body = (
-    <>
-      <ChannelGlyph colour={channel.colour} icon={channel.icon} size={24} />
-      <RowText line={channel.purpose} name={channel.name} />
-    </>
-  );
-  return channel.agentIds.length > 1 ? (
-    <Link
-      activeProps={{ className: "bg-duet-tile" }}
-      className={cn(TALL_ROW, className)}
-      onClick={onOpen}
-      params={{ channelId: channel.id }}
-      to="/group/$channelId"
-    >
-      {body}
-    </Link>
-  ) : (
-    <Link
-      activeProps={{ className: "bg-duet-tile" }}
-      className={cn(TALL_ROW, className)}
-      onClick={onOpen}
-      params={{ channelId: channel.id }}
-      to="/channels/$channelId"
-    >
-      {body}
-    </Link>
-  );
-}
-
-/**
- * A conversation from before channels, under Archived: titled by its summary, else what the person
- * first asked in it, else what was last said (`conversationTitle`), and opened as the conversation
- * it is, at `/channel/<id>`, so opening it does not make it a channel.
- */
-function EarlierLink({
-  conversation,
-  onOpen,
-}: {
-  conversation: DuetChannel;
-  onOpen: () => void;
 }) {
   const agentId =
     conversation.agentIds.length === 1 ? conversation.agentIds[0] : undefined;
   const said = conversation.lastMessageAt !== null;
   const row = useRef<HTMLSpanElement>(null);
+  const hasCustomName =
+    conversation.dressed &&
+    Boolean(conversation.name?.trim()) &&
+    conversation.name !== botName;
   const wanted = Boolean(
-    !conversation.summary && conversation.threadId && agentId && said,
+    !hasCustomName && !conversation.summary && conversation.threadId && agentId && said,
   );
   const onScreen = useOnScreen(row, wanted);
   const first = useQuery({
@@ -500,15 +380,38 @@ function EarlierLink({
     ),
     enabled: wanted && onScreen,
   });
-  const title = conversationTitle({
-    summary: conversation.summary,
-    firstMessage: first.data,
-    lastMessage: conversation.lastMessage,
-  });
+  const computed = hasCustomName
+    ? conversation.name
+    : conversationTitle({
+        summary: conversation.summary,
+        firstMessage: first.data,
+        lastMessage: conversation.lastMessage,
+      });
+  const title = isPrimary && computed === "New conversation" ? "Main Chat" : computed;
+
+  if (isPrimary) {
+    return (
+      <Link
+        activeOptions={{ exact: true }}
+        activeProps={{ className: "bg-duet-tile" }}
+        className={cn(ROW, "min-h-11 pl-3", className)}
+        onClick={onOpen}
+        to="/"
+      >
+        <span
+          className="block min-w-0 flex-1 truncate font-normal text-[16px] text-duet-ink"
+          ref={row}
+        >
+          {title}
+        </span>
+      </Link>
+    );
+  }
+
   return (
     <Link
       activeProps={{ className: "bg-duet-tile" }}
-      className={cn(ROW, "min-h-11 pl-3")}
+      className={cn(ROW, "min-h-11 pl-3", className)}
       onClick={onOpen}
       params={{ channelId: conversation.id }}
       to="/channel/$channelId"

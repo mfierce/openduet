@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { useReplyHold } from "@/components/channels/reply-hold";
 import { ToolLine } from "@/components/channels/tool-line";
 import { CommandOutput } from "@/components/computer/command-output";
 import { ComputerView } from "@/components/computer/computer-view";
@@ -219,21 +220,10 @@ export function ComputerTools() {
       return result;
     },
     render: ({ result, status, toolCallId }) => {
-      /*
-       * The page this turn left open, so reopening the conversation shows what it browsed rather
-       * than what the Bot has open now. Only once the turn is finished: while it runs, the live
-       * frames are its own.
-       */
-      /*
-       * A RESULT IS WHAT MAKES A TURN OVER, not the status.
-       *
-       * A restored tool call arrives with its result already in hand and a status that is briefly
-       * something other than complete, so keying on the status alone made every reopened turn look
-       * like one still running: the tile polled the live screen, put today's page under yesterday's
-       * answer, and only then restored the frame it should have shown from the start.
-       */
-      const finished = status === "complete" || result !== undefined;
-      const outcome = finished ? outcomeOf(result) : {};
+      const turnBusy = useReplyHold();
+      const finished =
+        !turnBusy && (status === "complete" || result !== undefined);
+      const outcome = result !== undefined ? outcomeOf(result) : {};
       const page =
         typeof outcome.url === "string"
           ? {
@@ -247,14 +237,7 @@ export function ComputerTools() {
         <div className="my-2">
           <ComputerView
             computerId={bot.current}
-            active={!finished}
-            /*
-             * FINISHED, NOT "GOT SOMEWHERE". The tile used to count a turn as history only once it
-             * had a page, so a navigation that was refused, failed or stopped never settled: it kept
-             * polling the live screen under a turn that was over, and offered control of it. Those
-             * are the turns most worth freezing, because the thing on screen has nothing to do with
-             * what the person is reading.
-             */
+            active={turnBusy || status !== "complete" || result === undefined}
             finished={finished}
             {...(page ? { page } : {})}
             {...(toolCallId ? { toolCallId } : {})}

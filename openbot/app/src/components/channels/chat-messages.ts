@@ -401,26 +401,40 @@ export function toVisibleChatItems(
 
     if (message.role === "assistant") {
       const items: VisibleChatItem[] = [];
+      const calls = Array.isArray(message.toolCalls) ? message.toolCalls : [];
+      const hasActionToolCalls = calls.some(
+        (tc) =>
+          isReadableToolCall(tc) &&
+          tc.function.name !== "suggest_replies" &&
+          tc.function.name !== GENERATE_SANDBOXED_UI,
+      );
       /*
        * `typeof`, NOT TRUTHINESS, and for the same reason the user branch below checks its own
-       * content: a live turn is whatever the run produced, not whatever the type says. `[]` and
-       * `{}` are both truthy, so both used to be pushed on as the `text` of a text item and handed
-       * to the markdown renderer, which reads a string and throws on anything else — one flatMap
-       * away from the throw the user branch was already defended against, and with the same cost:
-       * the transcript renders this, so the exception unmounts the channel.
+       * content: a live turn is whatever the run produced, not whatever the type says.
+       * Suppress brief intermediate tool preambles (e.g. "I'll open Google Flights...") when an
+       * assistant turn immediately invokes action tools, so chat stays clean while the mascot pill
+       * reports the live action.
        */
       if (typeof message.content === "string" && message.content) {
-        items.push({
-          kind: "text",
-          id: message.id,
-          role: "assistant",
-          text: message.content,
-        });
+        const trimmed = message.content.trim();
+        const isTransientPreamble =
+          hasActionToolCalls &&
+          trimmed.length <= 280 &&
+          !trimmed.includes("\n-") &&
+          !trimmed.includes("\n*") &&
+          !trimmed.includes("```") &&
+          !trimmed.includes("|");
+        if (!isTransientPreamble) {
+          items.push({
+            kind: "text",
+            id: message.id,
+            role: "assistant",
+            text: message.content,
+          });
+        }
       }
       // A `toolCalls` that is not a list is not iterable, and `for...of` reports that by throwing.
-      for (const toolCall of Array.isArray(message.toolCalls)
-        ? message.toolCalls
-        : []) {
+      for (const toolCall of calls) {
         // Read three fields deep off something nothing has validated: a hole in the array, or a
         // call with no `function`, threw before a single row could be drawn.
         if (!isReadableToolCall(toolCall)) continue;

@@ -14,6 +14,7 @@ import {
   PageSection,
   PageShell,
 } from "@/components/layout/page-shell";
+import { CustomConnectors } from "@/components/connections/custom-connectors";
 import { RowMark } from "@/components/layout/row-mark";
 import { PluginLogo } from "@/components/plugins/plugin-logo";
 import { providerIcon } from "@/components/settings/linked-accounts";
@@ -396,9 +397,10 @@ function RouteComponent() {
           {arrival.authorizationNotice}
         </p>
       ) : null}
+      <CustomConnectors />
       <PageSection
-        description="The apps and accounts your Bots use as you. Open one to connect it or change it."
-        title="Your connections"
+        description="Accounts linked to your assistant. Open one to connect it or change it."
+        title="App accounts"
       >
         {/*
          * BOTH APP READS DECIDE THIS. A `/api/plugins` that succeeded beside a
