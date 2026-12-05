@@ -1,4 +1,0 @@
-model:
-  provider: openai
-  credential_secret_ref: openai-api-key
-  default_model: deepseek-v4.1-flash-free

@@ -25,6 +25,9 @@ target/
 *.jar
 *.class
 
+# ...except the Gradle wrapper, which ./gradlew needs to build the APK.
+!**/gradle-wrapper.jar
+
 # --- Local machine & tooling state ---
 .local-computer/
 .code-graph/
